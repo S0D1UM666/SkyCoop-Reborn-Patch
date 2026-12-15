@@ -15,6 +15,9 @@ The patch is code-only — no game assets are included.
 8. **Interpolation** — `Comps.cs` had the far/near branches inverted: near movement snapped and large jumps lerped. Now teleports snap and normal movement is lerped.
 9. **Deferred packets** — `Client.ProcessAllDelayedPackages` returns readers to the LiteNetLib pool.
 10. **Clothing sync** — `ClothingData.GetCopy` now copies `m_Body2Damage`; `ClothingData.Equals` compares condition (2% threshold) so wear is re-sent to other players; a red `[Clothing] no mesh in the player bundle for GEAR_...` log line is written once for items the bundle has no mesh for.
+11. **Server save deletion** — the multiplayer save list shows the server *name*, but the folder on disk is named after the *seed*. Delete used the name, found no folder and silently did nothing. It now resolves the entry by index and deletes the seed folder, with a log line on success, on a missing folder, and on failure.
+12. **Mod settings page** — the SkyCoop settings button hid the main options tab before touching the mod settings page. When the page was missing (old `ModSettings` build), the menu was left blank with no way back. The page is now looked up first; if it is missing, the action is logged and nothing is hidden.
+13. **HUD banner** — the mod no longer overwrites `Panel_HUD.m_ExperimentalBuildLabel` with its name and version.
 
 ## Build
 
@@ -29,3 +32,4 @@ dotnet build SkyCoopServer/SkyCoopServer.csproj -c Release
 
 - The container packet format changed, so **all players must use the same build**.
 - Tested by static review and in a single-player host session (hosting, autosaves, wildlife sync). Two-client network sync was not tested.
+- The release archive also contains a rebuilt `ModSettings.dll` (upstream `zeobviouslyfakeacc/ModSettings` v1.9.0 source, MIT). The stock 1.9.0 binary crashes on TLD 2.61 while building the settings page; the rebuild fixes the renamed rebinding button lookup, `UIGrid.GetChildList` signature change and the removed `m_MainMenuItemTabs` field, and makes the page lookups null-safe.

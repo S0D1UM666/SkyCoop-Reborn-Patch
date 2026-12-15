@@ -131,6 +131,10 @@ namespace SkyCoopClient
                 if (Pages)
                 {
                     Transform ModSettings = Pages.FindChild("ModSettings");
+                    if (!ModSettings)
+                    {
+                        return;
+                    }
 
                     ConsoleComboBox box = ModSettings.GetChild(1).GetChild(0).GetComponent<ConsoleComboBox>();
                     Transform SubMenuDisplay = ModSettings.GetChild(0);
@@ -156,12 +160,17 @@ namespace SkyCoopClient
 
             if (Options)
             {
-                Options.m_MainTab.SetActive(false);
-
                 Transform Pages = Options.transform.FindChild("Pages");
                 if (Pages)
                 {
                     Transform ModSettings = Pages.FindChild("ModSettings");
+                    if (!ModSettings)
+                    {
+                        SkyCoop.Logger.Log("[UI] ModSettings page missing, cannot show SkyCoop settings");
+                        return;
+                    }
+
+                    Options.m_MainTab.SetActive(false);
 
                     ModSettings.gameObject.SetActive(true);
 

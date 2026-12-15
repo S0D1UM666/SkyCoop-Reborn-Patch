@@ -775,9 +775,20 @@ namespace SkyCoopServer
         public static void DeleteSave(string SaveName)
         {
             Logger.Log($"[FilesManager] Delete save {$"{s_SaveDirectory}/{SaveName}"}");
-            if (Directory.Exists($"{s_SaveDirectory}/{SaveName}"))
+            try
             {
-                Directory.Delete($"{s_SaveDirectory}/{SaveName}", true);
+                if (Directory.Exists($"{s_SaveDirectory}/{SaveName}"))
+                {
+                    Directory.Delete($"{s_SaveDirectory}/{SaveName}", true);
+                }
+                else
+                {
+                    Logger.Log($"[FilesManager] Save folder not found: {$"{s_SaveDirectory}/{SaveName}"}");
+                }
+            }
+            catch (Exception e)
+            {
+                Logger.Log($"[FilesManager] Failed to delete save {$"{s_SaveDirectory}/{SaveName}"}: {e.Message}");
             }
         }
 

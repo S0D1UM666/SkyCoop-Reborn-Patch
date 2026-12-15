@@ -175,11 +175,7 @@ namespace SkyCoopClient
         {
             private static void Postfix(Panel_HUD __instance)
             {
-                if (__instance.m_ExperimentalBuildLabel)
-                {
-                    __instance.m_ExperimentalBuildLabel.text = $"{BuildInfo.ModName} {BuildInfo.ModVersion}";
-                    __instance.m_ExperimentalBuildLabel.gameObject.SetActive(ModMain.IsMultiplayer());
-                }
+                // Mod name/version banner removed on user request; keep the game's own label untouched.
             }
         }
     }

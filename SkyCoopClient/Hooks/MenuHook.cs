@@ -1036,10 +1036,29 @@ namespace SkyCoop
             {
                 if (s_CurrenetSavesOverride == SavesMenuOverride.MultiplayerSaves)
                 {
-                    string selectedItemIndexNextId = __instance.m_BasicMenu.GetSelectedItemIndexNextId();
-                    FilesManager.DeleteSave(__instance.m_BasicMenu.GetSelectedItemId());
+                    // Item id is the server display name, not the on-disk folder (seed); use the index.
+                    int SelectedIndex = __instance.m_BasicMenu.GetSelectedItemIndex();
+                    string SelectedItemIndexNextId = __instance.m_BasicMenu.GetSelectedItemIndexNextId();
+
+                    try
+                    {
+                        List<FilesManager.SaveDataAndSeed> ServerSaves = FilesManager.GetServerSavesList();
+                        if (SelectedIndex >= 0 && SelectedIndex < ServerSaves.Count)
+                        {
+                            FilesManager.DeleteSave(ServerSaves[SelectedIndex].Seed.ToString());
+                        }
+                        else
+                        {
+                            SkyCoop.Logger.Log($"[UI] Delete: bad save index {SelectedIndex}, list {ServerSaves.Count}");
+                        }
+                    }
+                    catch (Exception e)
+                    {
+                        SkyCoop.Logger.Log($"[UI] Delete save failed: {e.Message}");
+                    }
+
                     __instance.ConfigureMenu();
-                    __instance.m_BasicMenu.SetItemSelected(__instance.m_BasicMenu.GetSelectedItemIndexFromId(selectedItemIndexNextId));
+                    __instance.m_BasicMenu.SetItemSelected(__instance.m_BasicMenu.GetSelectedItemIndexFromId(SelectedItemIndexNextId));
                     __instance.m_BasicMenu.Refresh();
 
                     return false;

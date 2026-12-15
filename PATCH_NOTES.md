@@ -1,0 +1,31 @@
+# SkyCoop Reborn — fixes for The Long Dark 2.61
+
+Unofficial patch on top of [SkyCoop](https://github.com/Filigrani/SkyCoop) (branch `Reborn`, Beta 1, built for TLD 2.59), MIT.
+The patch is code-only — no game assets are included.
+
+## Fixes
+
+1. **Packet handler isolation** — `Server.ExecutePacketEvent` and the client packet dispatcher are wrapped in try/catch with logging; `NetworkReceiveEvent` checks `AvailableBytes` before `GetInt()` and recycles the reader in `finally`. A malformed or short packet no longer takes down the host or the client.
+2. **Unknown player slot** — packets from a peer whose id has no player entry are logged and dropped instead of throwing NRE in `GetPlayer(Client.Id)` handlers.
+3. **Container payloads > 64 KB** — container data is sent with `PutLargeString` / `GetLargeString` instead of `Put(string)` (which writes a `ushort` length and throws `OverflowException` past 65534 bytes).
+4. **Atomic saves** — `ServerData` and scene files are written through a temp file + replace (`FilesManager.WriteFileAtomic`), so a crash mid-write can't leave a half-written save.
+5. **Scene load hang** — removed the forgotten `while (true) { }` debug loop in `ScenesDataManager.LoadScene`.
+6. **Container validation** — `AddContainer` rejects empty GUIDs, GUIDs longer than 128 chars and payloads over 512 KB.
+7. **Transform traffic** — player position/rotation/tilt are sent at most 20 times per second (`PlayersManager.c_TransformSendInterval`) instead of every frame change.
+8. **Interpolation** — `Comps.cs` had the far/near branches inverted: near movement snapped and large jumps lerped. Now teleports snap and normal movement is lerped.
+9. **Deferred packets** — `Client.ProcessAllDelayedPackages` returns readers to the LiteNetLib pool.
+10. **Clothing sync** — `ClothingData.GetCopy` now copies `m_Body2Damage`; `ClothingData.Equals` compares condition (2% threshold) so wear is re-sent to other players; a red `[Clothing] no mesh in the player bundle for GEAR_...` log line is written once for items the bundle has no mesh for.
+
+## Build
+
+Requires .NET SDK 6 and the dependencies used by the original project (`REDcat.Modding.TLD.Il2CppAssemblies 2.60.0`, `ModSettings`, `LiteNetLib 2.1.4`, etc. — see the original README).
+
+```
+dotnet build SkyCoopClient/SkyCoopClient.csproj -c Release
+dotnet build SkyCoopServer/SkyCoopServer.csproj -c Release
+```
+
+## Notes
+
+- The container packet format changed, so **all players must use the same build**.
+- Tested by static review and in a single-player host session (hosting, autosaves, wildlife sync). Two-client network sync was not tested.

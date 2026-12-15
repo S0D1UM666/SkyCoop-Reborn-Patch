@@ -1,0 +1,556 @@
+﻿From 694751bb72acc4203e02f27989654b8f941c1209 Mon Sep 17 00:00:00 2001
+From: S0D1UM666 <S0D1UM666@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 17:47:31 +0300
+Subject: [PATCH] Fix packet crashes, container >64KB, atomic saves, transform
+ throttling, clothing sync (TLD 2.61)
+
+---
+ PATCH_NOTES.md                     | 31 +++++++++++++++++
+ SkyCoopClient/Client.cs            | 55 +++++++++++++++++++++++-------
+ SkyCoopClient/ClientHandle.cs      |  2 +-
+ SkyCoopClient/ClientSend.cs        |  4 ++-
+ SkyCoopClient/Comps.cs             | 41 ++++++++++++++++++++--
+ SkyCoopClient/PlayersManager.cs    | 23 +++++++++----
+ SkyCoopServer/DataStr.cs           | 11 +++++-
+ SkyCoopServer/FilesManager.cs      | 19 +++++++++--
+ SkyCoopServer/ScenesDataManager.cs | 22 +++++++++---
+ SkyCoopServer/Server.cs            | 39 ++++++++++++++++++---
+ SkyCoopServer/ServerHandle.cs      |  2 +-
+ SkyCoopServer/ServerSend.cs        |  4 ++-
+ 12 files changed, 216 insertions(+), 37 deletions(-)
+ create mode 100644 PATCH_NOTES.md
+
+diff --git a/PATCH_NOTES.md b/PATCH_NOTES.md
+new file mode 100644
+index 0000000..19798db
+--- /dev/null
++++ b/PATCH_NOTES.md
+@@ -0,0 +1,31 @@
++# SkyCoop Reborn тАФ fixes for The Long Dark 2.61
++
++Unofficial patch on top of [SkyCoop](https://github.com/Filigrani/SkyCoop) (branch `Reborn`, Beta 1, built for TLD 2.59), MIT.
++The patch is code-only тАФ no game assets are included.
++
++## Fixes
++
++1. **Packet handler isolation** тАФ `Server.ExecutePacketEvent` and the client packet dispatcher are wrapped in try/catch with logging; `NetworkReceiveEvent` checks `AvailableBytes` before `GetInt()` and recycles the reader in `finally`. A malformed or short packet no longer takes down the host or the client.
++2. **Unknown player slot** тАФ packets from a peer whose id has no player entry are logged and dropped instead of throwing NRE in `GetPlayer(Client.Id)` handlers.
++3. **Container payloads > 64 KB** тАФ container data is sent with `PutLargeString` / `GetLargeString` instead of `Put(string)` (which writes a `ushort` length and throws `OverflowException` past 65534 bytes).
++4. **Atomic saves** тАФ `ServerData` and scene files are written through a temp file + replace (`FilesManager.WriteFileAtomic`), so a crash mid-write can't leave a half-written save.
++5. **Scene load hang** тАФ removed the forgotten `while (true) { }` debug loop in `ScenesDataManager.LoadScene`.
++6. **Container validation** тАФ `AddContainer` rejects empty GUIDs, GUIDs longer than 128 chars and payloads over 512 KB.
++7. **Transform traffic** тАФ player position/rotation/tilt are sent at most 20 times per second (`PlayersManager.c_TransformSendInterval`) instead of every frame change.
++8. **Interpolation** тАФ `Comps.cs` had the far/near branches inverted: near movement snapped and large jumps lerped. Now teleports snap and normal movement is lerped.
++9. **Deferred packets** тАФ `Client.ProcessAllDelayedPackages` returns readers to the LiteNetLib pool.
++10. **Clothing sync** тАФ `ClothingData.GetCopy` now copies `m_Body2Damage`; `ClothingData.Equals` compares condition (2% threshold) so wear is re-sent to other players; a red `[Clothing] no mesh in the player bundle for GEAR_...` log line is written once for items the bundle has no mesh for.
++
++## Build
++
++Requires .NET SDK 6 and the dependencies used by the original project (`REDcat.Modding.TLD.Il2CppAssemblies 2.60.0`, `ModSettings`, `LiteNetLib 2.1.4`, etc. тАФ see the original README).
++
++```
++dotnet build SkyCoopClient/SkyCoopClient.csproj -c Release
++dotnet build SkyCoopServer/SkyCoopServer.csproj -c Release
++```
++
++## Notes
++
++- The container packet format changed, so **all players must use the same build**.
++- Tested by static review and in a single-player host session (hosting, autosaves, wildlife sync). Two-client network sync was not tested.
+diff --git a/SkyCoopClient/Client.cs b/SkyCoopClient/Client.cs
+index 2649a11..287bf7b 100644
+--- a/SkyCoopClient/Client.cs
++++ b/SkyCoopClient/Client.cs
+@@ -116,10 +116,20 @@ namespace SkyCoop
+         {
+             PacketHandler Handle;
+ 
+-            if (s_packetHandlers.TryGetValue(PacketID, out Handle))
++            if (!s_packetHandlers.TryGetValue(PacketID, out Handle))
++            {
++                return;
++            }
++
++            // A bad packet from the host must not take the client down.
++            try
+             {
+                 Handle(Reader);
+             }
++            catch (System.Exception e)
++            {
++                MelonLoader.MelonLogger.Error($"[Client] Packet {PacketID} failed: {e.Message}\n{e.StackTrace}");
++            }
+         }
+ 
+         public NetPacketProcessor m_PacketProcessor = new NetPacketProcessor();
+@@ -246,27 +256,42 @@ namespace SkyCoop
+             m_Listener.NetworkReceiveEvent += (fromPeer, dataReader, channel, deliveryMethod) =>
+             {
+                 m_HostEndPoint = fromPeer;
+-                int PacketID = dataReader.GetInt();
+-                //SkyCoop.Logger.Log(ConsoleColor.Cyan, "PacketID " + PacketID);
+-                if (m_IsReady)
+-                {
+-                    ExecutePacketEvent(PacketID, dataReader);
+-                    dataReader.Recycle();
+-                    return;
+-                }
+-                else
++
++                // A short or malformed packet must never take the client down.
++                try
+                 {
+-                    if (PacketID == 0 || PacketID == 1)
++                    if (dataReader.AvailableBytes < sizeof(int))
++                    {
++                        dataReader.Recycle();
++                        return;
++                    }
++
++                    int PacketID = dataReader.GetInt();
++                    //SkyCoop.Logger.Log(ConsoleColor.Cyan, "PacketID " + PacketID);
++                    if (m_IsReady)
+                     {
+                         ExecutePacketEvent(PacketID, dataReader);
+                         dataReader.Recycle();
++                        return;
+                     }
+                     else
+                     {
+-                        m_DelayedPackage.Add(new DelayedPackage(PacketID, dataReader));
+-                        SkyCoop.Logger.Log(ConsoleColor.Yellow, "Pushing "+PacketID+" to delay");
++                        if (PacketID == 0 || PacketID == 1)
++                        {
++                            ExecutePacketEvent(PacketID, dataReader);
++                            dataReader.Recycle();
++                        }
++                        else
++                        {
++                            m_DelayedPackage.Add(new DelayedPackage(PacketID, dataReader));
++                            SkyCoop.Logger.Log(ConsoleColor.Yellow, "Pushing "+PacketID+" to delay");
++                        }
+                     }
+                 }
++                catch (System.Exception e)
++                {
++                    MelonLoader.MelonLogger.Error($"[Client] Failed to handle packet from host: {e.Message}\n{e.StackTrace}");
++                }
+             };
+         }
+ 
+@@ -297,6 +322,10 @@ namespace SkyCoop
+                 DelayedPackage Pack = m_DelayedPackage[i];
+                 SkyCoop.Logger.Log(ConsoleColor.Green, "Processing delayed package " + Pack.m_PackID);
+                 ExecutePacketEvent(Pack.m_PackID, Pack.m_Reader);
++                if (Pack.m_Reader is NetPacketReader PacketReader)
++                {
++                    PacketReader.Recycle();
++                }
+             }
+             m_DelayedPackage.Clear();
+         }
+diff --git a/SkyCoopClient/ClientHandle.cs b/SkyCoopClient/ClientHandle.cs
+index 7808468..32de636 100644
+--- a/SkyCoopClient/ClientHandle.cs
++++ b/SkyCoopClient/ClientHandle.cs
+@@ -586,7 +586,7 @@ namespace SkyCoop
+         }
+         public static void ClientContainerOpen(NetDataReader Reader)
+         {
+-            string CompressedJSON = Reader.GetString();
++            string CompressedJSON = Reader.GetLargeString();
+             MenuHook.RemovePleaseWait();
+             ContainersSync.HandleContainerOpen(CompressedJSON);
+         }
+diff --git a/SkyCoopClient/ClientSend.cs b/SkyCoopClient/ClientSend.cs
+index deaf8af..beab6da 100644
+--- a/SkyCoopClient/ClientSend.cs
++++ b/SkyCoopClient/ClientSend.cs
+@@ -357,7 +357,9 @@ namespace SkyCoop
+             writer.Put((int)Packet.Type.ClientUpdateContainerData);
+ 
+             writer.Put(GUID);
+-            writer.Put(JSONCompressed);
++
++            // Container JSON can exceed the 64 KB limit of Put(string).
++            writer.PutLargeString(JSONCompressed);
+ 
+             SendToHost(writer);
+         }
+diff --git a/SkyCoopClient/Comps.cs b/SkyCoopClient/Comps.cs
+index d925e4f..cf83e2f 100644
+--- a/SkyCoopClient/Comps.cs
++++ b/SkyCoopClient/Comps.cs
+@@ -1409,10 +1409,12 @@ namespace SkyCoop
+                     }
+                 }
+ 
++                bool Found = false;
+                 foreach (OtherPlayerGear Gear in m_VisualGears)
+                 {
+                     if(Gear.m_GearName == GearName)
+                     {
++                        Found = true;
+                         m_GearHandPose = Gear.m_HandPose;
+                         if (m_Animator)
+                         {
+@@ -1422,6 +1424,16 @@ namespace SkyCoop
+                     
+                     Gear.gameObject.SetActive(Gear.m_GearName == GearName);
+                 }
++
++                // Unknown gear used to keep the previous item's pose forever; fall back to a generic hold instead.
++                if (!Found && !string.IsNullOrEmpty(GearName))
++                {
++                    m_GearHandPose = GearHandPose.GenericHold;
++                    if (m_Animator)
++                    {
++                        m_Animator.SetInteger("Gear", (int)m_GearHandPose);
++                    }
++                }
+             }
+ 
+             public void SetCrouching(bool IsCrouching)
+@@ -1441,6 +1453,7 @@ namespace SkyCoop
+ 
+             public void UpdateClothing()
+             {
++                ReportMissingClothing(m_VisualData.m_ClothingData);
+                 if (m_Helmet)
+                 {
+                     m_Helmet.SetActive(OneOfHatsIsThis("GEAR_CookingPot"));
+@@ -1529,6 +1542,28 @@ namespace SkyCoop
+                 UpdateClothing();
+             }
+ 
++            // Items the bundle has no mesh for would silently stay invisible; log each once so it shows up in Latest.log.
++            private static readonly HashSet<string> s_MissingClothingLogged = new HashSet<string>();
++
++            public void ReportMissingClothing(DataStr.ClothingData Data)
++            {
++                foreach (string GearName in new[] { Data.m_Hat1, Data.m_Hat2, Data.m_Body, Data.m_Body2,
++                                                   Data.m_Gloves, Data.m_Pants, Data.m_Boots, Data.m_Accs1, Data.m_Accs2 })
++                {
++                    if (string.IsNullOrEmpty(GearName) || s_MissingClothingLogged.Contains(GearName))
++                    {
++                        continue;
++                    }
++
++                    bool HasMesh = m_ClothingMeshes.Contains(m_ClothingMeshes.Find(M => M && M.name == GearName));
++                    if (!HasMesh)
++                    {
++                        s_MissingClothingLogged.Add(GearName);
++                        SkyCoop.Logger.Log(ConsoleColor.Red, $"[Clothing] no mesh in the player bundle for {GearName}");
++                    }
++                }
++            }
++
+             public static Transform GetBone(Animator Animator, HumanBodyBones Bone)
+             {
+                 if (Animator.isHuman)
+@@ -2308,13 +2343,15 @@ namespace SkyCoop
+ 
+                     // That way, we can avoid stupid situations when previous position of the objects was too far away
+                     // would lead to character slide on high speed. This mostly noticable when player loads from Vector3.zero.
++                    // A big distance means a real teleport (scene load, respawn): snap there.
++                    // Small distances are normal movement: smooth them, otherwise 20 Hz updates look like stutter.
+                     if (Vector3.Distance(transform.position, TargetPosition) > s_InterpolationSkipDistance)
+                     {
+-                        transform.position = Vector3.Lerp(transform.position, TargetPosition, Time.deltaTime * s_DeltaMultiplayer);
++                        transform.position = TargetPosition;
+                     }
+                     else
+                     {
+-                        transform.position = TargetPosition;
++                        transform.position = Vector3.Lerp(transform.position, TargetPosition, Time.deltaTime * s_DeltaMultiplayer);
+                     }
+ 
+                     //if (m_AudioSourceRadio && m_AudioSourceRadioBG)
+diff --git a/SkyCoopClient/PlayersManager.cs b/SkyCoopClient/PlayersManager.cs
+index 4cb495c..d6edb17 100644
+--- a/SkyCoopClient/PlayersManager.cs
++++ b/SkyCoopClient/PlayersManager.cs
+@@ -32,6 +32,10 @@ namespace SkyCoop
+         public static bool s_InSquad = false;
+         public static Comps.NetworkPlayer s_ReviveTarget = null;
+ 
++        // Transform updates were sent on every frame change; 20 Hz is enough for the lerp on the other side.
++        public const float c_TransformSendInterval = 0.05f;
++        private static float s_NextTransformSend = 0f;
++
+         public class LocalPlayerData
+         {
+             public Vector3 m_LastSentPosition = Vector3.zero;
+@@ -326,6 +330,8 @@ namespace SkyCoop
+                     {
+                         Transform T = GameManager.GetPlayerTransform();
+ 
++                        bool CanSendTransform = Time.time >= s_NextTransformSend;
++
+                         Transform BedTransfrorm = null;
+ 
+                         if(GameManager.m_PlayerInVehicle && !GameManager.m_PlayerInVehicle.m_InVehicle)
+@@ -345,12 +351,12 @@ namespace SkyCoop
+                             Vector3 BedPosition = BedTransfrorm.position;
+                             Quaternion BedRotation = BedTransfrorm.rotation * Quaternion.Euler(0, -180, 0);
+ 
+-                            if (m_LocalPlayerData.m_LastSentPosition != BedPosition)
++                            if (CanSendTransform && m_LocalPlayerData.m_LastSentPosition != BedPosition)
+                             {
+                                 m_LocalPlayerData.m_LastSentPosition = BedPosition;
+                                 ClientSend.SendPosition(BedPosition);
+                             }
+-                            if (m_LocalPlayerData.m_LastSentRotation != BedRotation)
++                            if (CanSendTransform && m_LocalPlayerData.m_LastSentRotation != BedRotation)
+                             {
+                                 m_LocalPlayerData.m_LastSentRotation = BedRotation;
+                                 ClientSend.SendRotation(BedRotation);
+@@ -358,12 +364,12 @@ namespace SkyCoop
+                         }
+                         else
+                         {
+-                            if (m_LocalPlayerData.m_LastSentPosition != T.position)
++                            if (CanSendTransform && m_LocalPlayerData.m_LastSentPosition != T.position)
+                             {
+                                 m_LocalPlayerData.m_LastSentPosition = T.position;
+                                 ClientSend.SendPosition(T.position);
+                             }
+-                            if (m_LocalPlayerData.m_LastSentRotation != T.rotation)
++                            if (CanSendTransform && m_LocalPlayerData.m_LastSentRotation != T.rotation)
+                             {
+                                 m_LocalPlayerData.m_LastSentRotation = T.rotation;
+                                 ClientSend.SendRotation(T.rotation);
+@@ -373,13 +379,18 @@ namespace SkyCoop
+                         vp_FPSCamera Cam = GameManager.GetVpFPSCamera();
+                         if (Cam)
+                         {
+-                            if(m_LocalPlayerData.m_LastSentTilt != GameManager.GetVpFPSCamera().transform.localEulerAngles.x)
++                            if(CanSendTransform && m_LocalPlayerData.m_LastSentTilt != Cam.transform.localEulerAngles.x)
+                             {
+-                                m_LocalPlayerData.m_LastSentTilt = GameManager.GetVpFPSCamera().transform.localEulerAngles.x;
++                                m_LocalPlayerData.m_LastSentTilt = Cam.transform.localEulerAngles.x;
+                                 ClientSend.SendTilt(m_LocalPlayerData.m_LastSentTilt);
+                             }
+                         }
+ 
++                        if (CanSendTransform)
++                        {
++                            s_NextTransformSend = Time.time + c_TransformSendInterval;
++                        }
++
+                         
+                         PlayerManager PM = GameManager.GetPlayerManagerComponent();
+                         if (PM)
+diff --git a/SkyCoopServer/DataStr.cs b/SkyCoopServer/DataStr.cs
+index 1e3270c..cb4ff36 100644
+--- a/SkyCoopServer/DataStr.cs
++++ b/SkyCoopServer/DataStr.cs
+@@ -2645,6 +2645,7 @@ namespace SkyCoopServer
+                 Clone.m_Hat1Damage = m_Hat1Damage;
+                 Clone.m_Hat2Damage = m_Hat2Damage;
+                 Clone.m_BodyDamage = m_BodyDamage;
++                Clone.m_Body2Damage = m_Body2Damage;
+                 Clone.m_GlovesDamage = m_GlovesDamage;
+                 Clone.m_PantsDamage = m_PantsDamage;
+                 Clone.m_BootsDamage = m_BootsDamage;
+@@ -2667,7 +2668,15 @@ namespace SkyCoopServer
+                     && m_Accs1 == Other.m_Accs1
+                     && m_Accs2 == Other.m_Accs2
+                     && m_TechPack == Other.m_TechPack
+-                    && m_Respirator == Other.m_Respirator)
++                    && m_Respirator == Other.m_Respirator
++                    // condition is visible on the clothes (blend to the damaged look), so it has to resend
++                    && System.Math.Abs(m_Hat1Damage - Other.m_Hat1Damage) < 0.02f
++                    && System.Math.Abs(m_Hat2Damage - Other.m_Hat2Damage) < 0.02f
++                    && System.Math.Abs(m_BodyDamage - Other.m_BodyDamage) < 0.02f
++                    && System.Math.Abs(m_Body2Damage - Other.m_Body2Damage) < 0.02f
++                    && System.Math.Abs(m_GlovesDamage - Other.m_GlovesDamage) < 0.02f
++                    && System.Math.Abs(m_PantsDamage - Other.m_PantsDamage) < 0.02f
++                    && System.Math.Abs(m_BootsDamage - Other.m_BootsDamage) < 0.02f)
+                 {
+                     return true;
+                 }
+diff --git a/SkyCoopServer/FilesManager.cs b/SkyCoopServer/FilesManager.cs
+index e18a71b..17ea0e0 100644
+--- a/SkyCoopServer/FilesManager.cs
++++ b/SkyCoopServer/FilesManager.cs
+@@ -629,7 +629,7 @@ namespace SkyCoopServer
+                     Directory.CreateDirectory($"{s_SaveDirectory}/{SeedName}/Scenes");
+                 }
+                 
+-                File.WriteAllText($"{s_SaveDirectory}/{SeedName}/Scenes/{SaveData.SceneName}", JSON);
++                WriteFileAtomic($"{s_SaveDirectory}/{SeedName}/Scenes/{SaveData.SceneName}", JSON);
+                 return;
+             }
+             catch (Exception e)
+@@ -670,6 +670,21 @@ namespace SkyCoopServer
+             return JsonSerializer.Deserialize<SceneData.SaveData>(JSON);
+         }
+ 
++        // Write via a temp file: a crash mid-write must not leave a half-written save.
++        private static void WriteFileAtomic(string Path, string JSON)
++        {
++            string TempPath = Path + ".tmp";
++            File.WriteAllText(TempPath, JSON);
++            if (File.Exists(Path))
++            {
++                File.Replace(TempPath, Path, null);
++            }
++            else
++            {
++                File.Move(TempPath, Path);
++            }
++        }
++
+         public static void SaveServerToFile(Server.SaveData SaveData, Server ServerInstance)
+         {
+             JsonSerializerOptions Options = new JsonSerializerOptions();
+@@ -684,7 +699,7 @@ namespace SkyCoopServer
+                     Directory.CreateDirectory($"{s_SaveDirectory}/{SeedName}");
+                 }
+ 
+-                File.WriteAllText($"{s_SaveDirectory}/{SeedName}/ServerData", JSON);
++                WriteFileAtomic($"{s_SaveDirectory}/{SeedName}/ServerData", JSON);
+                 return;
+             }
+             catch (Exception e)
+diff --git a/SkyCoopServer/ScenesDataManager.cs b/SkyCoopServer/ScenesDataManager.cs
+index c396740..b8a1497 100644
+--- a/SkyCoopServer/ScenesDataManager.cs
++++ b/SkyCoopServer/ScenesDataManager.cs
+@@ -16,6 +16,10 @@ namespace SkyCoopServer
+         public Server m_ServerInstance;
+         public Dictionary<string, SceneData> m_LoadedScenes = new Dictionary<string, SceneData>();
+ 
++        // Real GUIDs are 36 chars; the JSON cap is far above any real container.
++        public const int c_MaxContainerGuidLength = 128;
++        public const int c_MaxContainerJsonLength = 512 * 1024;
++
+         public struct AddedGearData
+         {
+             public string GUID;
+@@ -104,11 +108,6 @@ namespace SkyCoopServer
+                     sceneData.SpawnGears(m_ServerInstance);
+                     sceneData.SetupAnimalSpawns(m_ServerInstance);
+                     sceneData.HandleAnimalSpawnersUpdate(m_ServerInstance);
+-
+-                    if(Assembly.GetExecutingAssembly().GetName().Name != "SkyCoopServer")
+-                    {
+-                        while (true) { }
+-                    }
+                 }
+                 else
+                 {
+@@ -573,6 +572,19 @@ namespace SkyCoopServer
+ 
+         public void AddContainer(string GUID, string CompressedJSON, string SceneName)
+         {
++            if (string.IsNullOrEmpty(GUID))
++            {
++                Logger.Log(ConsoleColor.Red, "[AddContainer] got empty GUID, ignored");
++                return;
++            }
++
++            // Guard the save and memory from a buggy or hostile client flooding us with junk keys.
++            if (GUID.Length > c_MaxContainerGuidLength || (CompressedJSON != null && CompressedJSON.Length > c_MaxContainerJsonLength))
++            {
++                Logger.Log(ConsoleColor.Red, $"[AddContainer] rejected oversized container {GUID.Substring(0, Math.Min(32, GUID.Length))}...");
++                return;
++            }
++
+             SceneData SceneData = GetSceneData(SceneName);
+             if (SceneData == null)
+             {
+diff --git a/SkyCoopServer/Server.cs b/SkyCoopServer/Server.cs
+index 9db7b5a..fba1a76 100644
+--- a/SkyCoopServer/Server.cs
++++ b/SkyCoopServer/Server.cs
+@@ -121,10 +121,27 @@ namespace SkyCoopServer
+         public void ExecutePacketEvent(int PacketID, NetPeer Client, NetDataReader Reader)
+         {
+             PacketHandler Handle;
+-            if (s_packetHandlers.TryGetValue(PacketID, out Handle))
++            if (!s_packetHandlers.TryGetValue(PacketID, out Handle))
++            {
++                return;
++            }
++
++            // Client ids come from LiteNetLib and can fall outside the player list after reconnects.
++            if (m_PlayersData != null && m_PlayersData.GetPlayer(Client.Id) == null)
++            {
++                Logger.Log(ConsoleColor.Red, $"[Server] Packet {PacketID} from unknown player slot {Client.Id}, ignored");
++                return;
++            }
++
++            // One bad packet must never take down the host: log it and keep serving everyone else.
++            try
+             {
+                 Handle(Client, Reader, this);
+             }
++            catch (Exception e)
++            {
++                Logger.Log(ConsoleColor.Red, $"[Server] Packet {PacketID} from client {Client.Id} failed: {e.Message}\n{e.StackTrace}");
++            }
+         }
+ 
+         public Server(DataStr.ServerConfig Config = null)
+@@ -718,11 +735,25 @@ namespace SkyCoopServer
+ 
+             m_Listener.NetworkReceiveEvent += (fromPeer, dataReader, channel, deliveryMethod) =>
+             {
+-                int PacketID = dataReader.GetInt();
++                try
++                {
++                    if (dataReader.AvailableBytes < sizeof(int))
++                    {
++                        return;
++                    }
+ 
+-                ExecutePacketEvent(PacketID, fromPeer, dataReader);
++                    int PacketID = dataReader.GetInt();
+ 
+-                dataReader.Recycle();
++                    ExecutePacketEvent(PacketID, fromPeer, dataReader);
++                }
++                catch (Exception e)
++                {
++                    Logger.Log(ConsoleColor.Red, $"[Server] Failed to read packet from {fromPeer.Id}: {e.Message}");
++                }
++                finally
++                {
++                    dataReader.Recycle();
++                }
+             };
+ 
+             m_IsReady = true;
+diff --git a/SkyCoopServer/ServerHandle.cs b/SkyCoopServer/ServerHandle.cs
+index b57f5ff..4d932e3 100644
+--- a/SkyCoopServer/ServerHandle.cs
++++ b/SkyCoopServer/ServerHandle.cs
+@@ -745,7 +745,7 @@ namespace SkyCoopServer
+         public static void ClientUpdateContainerData(NetPeer Client, NetDataReader Reader, Server ServerInstance)
+         {
+             string GUID = Reader.GetString();
+-            string JSONCompressed = Reader.GetString();
++            string JSONCompressed = Reader.GetLargeString();
+             ServerInstance.m_ScenesData.AddContainer(GUID, JSONCompressed, ServerInstance.m_PlayersData.GetPlayer(Client.Id).m_Scene);
+             ServerSend.SendContainerDataArrived(Client, ServerInstance);
+         }
+diff --git a/SkyCoopServer/ServerSend.cs b/SkyCoopServer/ServerSend.cs
+index cbcbda4..78d234b 100644
+--- a/SkyCoopServer/ServerSend.cs
++++ b/SkyCoopServer/ServerSend.cs
+@@ -677,7 +677,9 @@ namespace SkyCoopServer
+             NetDataWriter writer = new NetDataWriter();
+ 
+             writer.Put((int)Packet.Type.ClientContainerOpen);
+-            writer.Put(JSON);
++
++            // Container JSON can exceed the 64 KB limit of Put(string).
++            writer.PutLargeString(JSON);
+ 
+             Client.Send(writer, DeliveryMethod.ReliableOrdered);
+         }
+-- 
+2.56.1.windows.2
+

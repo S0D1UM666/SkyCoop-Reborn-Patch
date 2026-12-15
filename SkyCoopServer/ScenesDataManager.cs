@@ -765,6 +765,27 @@ namespace SkyCoopServer
             }
         }
 
+        public void SendSafehouseSnapshot(string SceneName, NetPeer Client)
+        {
+            SceneData SceneData = GetSceneData(SceneName);
+            if (SceneData == null || string.IsNullOrEmpty(SceneData.m_SafehouseData))
+            {
+                return;
+            }
+            ServerSend.SendSafehouseSnapshot(Client, SceneName, SceneData.m_SafehouseData, m_ServerInstance);
+        }
+
+        public void SetSafehouseData(string SceneName, string CompressedJSON)
+        {
+            SceneData SceneData = GetSceneData(SceneName);
+            if (SceneData == null)
+            {
+                Logger.Log(ConsoleColor.Red, $"[SetSafehouseData] called on scene {SceneName} that not exist!");
+                return;
+            }
+            SceneData.m_SafehouseData = CompressedJSON;
+        }
+
         public void SendAllHarvested(string SceneName, NetPeer Client)
         {
             SceneData SceneData = GetSceneData(SceneName);

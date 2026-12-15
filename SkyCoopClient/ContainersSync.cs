@@ -98,9 +98,11 @@ namespace SkyCoopClient
 
                 s_SendRemoveOnClosed = Container.IsEmpty() && IsDeathContainer;
 
+                bool IsEmptyNow = Container.IsEmpty();
+
                 if (!IsDeathContainer)
                 {
-                    if (Container.IsEmpty())
+                    if (IsEmptyNow)
                     {
                         ClientSend.SendContainerState(GUID, 2);
                     }
@@ -108,6 +110,14 @@ namespace SkyCoopClient
                     {
                         ClientSend.SendContainerState(GUID, 1);
                     }
+                }
+
+                // Mark the hook so its Update does not re-report the container as Empty after DestroyAllGear below.
+                Comps.ContainerDescriptorHook Hook = Container.GetComponent<Comps.ContainerDescriptorHook>();
+                if (Hook)
+                {
+                    Hook.m_HookState = IsEmptyNow ? Comps.ContainerDescriptorHook.ContainerState.Empty : Comps.ContainerDescriptorHook.ContainerState.Inspected;
+                    Hook.m_Sent = true;
                 }
 
                 Container.DestroyAllGear();

@@ -150,6 +150,45 @@ namespace SkyCoop
             SleepHook.LateUpdate();
         }
 
+        private static bool s_ClientWasInGameplay = false;
+
+        private static void CheckStaleClient()
+        {
+            string Scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+            bool InMenu = Scene.StartsWith("MainMenu") || Scene == "Boot";
+
+            if (Client == null || !Client.m_IsReady)
+            {
+                s_ClientWasInGameplay = false;
+                return;
+            }
+
+            if (!InMenu && Scene != "Empty")
+            {
+                s_ClientWasInGameplay = true;
+                return;
+            }
+
+            if (InMenu && s_ClientWasInGameplay)
+            {
+                // Left gameplay without going through the mod's disconnect flow: clean up so Join works again.
+                s_ClientWasInGameplay = false;
+                Logger.Log("[UI] Returned to main menu, dropping stale connection");
+                PlayersManager.DestoryPlayers();
+                try
+                {
+                    Client.m_Instance.DisconnectAll();
+                    Client.m_Instance.Stop();
+                    Client.Dispose();
+                }
+                catch (Exception e)
+                {
+                    Logger.Log($"[UI] Stale client cleanup: {e.Message}");
+                }
+                Client = new Client();
+            }
+        }
+
         public override void OnUpdate()
         {
             SetAppBackgroundMode();
@@ -157,7 +196,12 @@ namespace SkyCoop
             if (Client != null && Client.m_Instance != null)
             {
                 Client.m_Instance.PollEvents();
+            }
 
+            CheckStaleClient();
+
+            if (Client != null && Client.m_Instance != null)
+            {
                 if(Client.m_IsReady)
                 {
                     PlayersManager.UpdateLocalPlayer();
@@ -425,6 +469,10 @@ namespace SkyCoop
 
         public static int GetDeterministicSeed(string guidString)
         {
+            if (string.IsNullOrEmpty(guidString))
+            {
+                return 0;
+            }
             int seed = 17; // Простое начальное число
 
             foreach (char c in guidString)

@@ -116,6 +116,7 @@ namespace SkyCoopServer
             { (int)Packet.Type.ClientAnimalDamage, ServerHandle.ClientAnimalDamage },
             { (int)Packet.Type.ClientAnimalAddArrow, ServerHandle.ClientAnimalAddArrow },
             { (int)Packet.Type.ClientRequestAnimalArrows, ServerHandle.ClientRequestAnimalArrows },
+            { (int)Packet.Type.ClientSafehouseSnapshot, ServerHandle.ClientSafehouseSnapshot },
         };
 
         public void ExecutePacketEvent(int PacketID, NetPeer Client, NetDataReader Reader)

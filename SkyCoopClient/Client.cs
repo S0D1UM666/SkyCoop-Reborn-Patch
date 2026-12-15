@@ -110,6 +110,7 @@ namespace SkyCoop
             { (int)Packet.Type.ClientAnimalDamage, ClientHandle.ClientAnimalDamage },
             { (int)Packet.Type.ClientAnimalAddArrow, ClientHandle.ClientAnimalAddArrow },
             { (int)Packet.Type.ClientAnimalCorpse, ClientHandle.ClientAnimalCorpse },
+            { (int)Packet.Type.ServerSafehouseSnapshot, ClientHandle.ServerSafehouseSnapshot },
         };
 
         public static void ExecutePacketEvent(int PacketID, NetDataReader Reader)

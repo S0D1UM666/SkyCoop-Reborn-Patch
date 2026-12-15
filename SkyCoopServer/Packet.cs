@@ -112,6 +112,8 @@ namespace SkyCoopServer
             ClientAnimalAddArrow,
             ClientRequestAnimalArrows,
             ClientAnimalCorpse,
+            ClientSafehouseSnapshot,
+            ServerSafehouseSnapshot,
         }
 
         public enum SquadResponce

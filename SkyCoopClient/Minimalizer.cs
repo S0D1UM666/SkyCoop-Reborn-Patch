@@ -1162,26 +1162,6 @@ namespace SkyCoopClient
                 return true;
             }
         }
-        [HarmonyLib.HarmonyPatch(typeof(SafehouseManager), "MaybeToggleCustomizing")]
-        private static class SafehouseManager_Enable
-        {
-            private static bool Prefix(SafehouseManager __instance)
-            {
-                if (!ModMain.IsMultiplayer()) { return true; }
-
-                return false;
-            }
-        }
-        [HarmonyLib.HarmonyPatch(typeof(SafehouseManager), "InCustomizableSafehouse")]
-        private static class SafehouseManager_InCustomizableSafehouse
-        {
-            private static void Postfix(SafehouseManager __instance, ref bool __result)
-            {
-                if (!ModMain.IsMultiplayer()) { return; }
-
-                __result = false;
-            }
-        }
         [HarmonyLib.HarmonyPatch(typeof(PlayerManager), "EatingComplete_Internal")]
         private static class PlayerManager_EatingComplete_Internal
         {

@@ -1092,6 +1092,7 @@ namespace SkyCoopServer
             public Dictionary<string, RadialSpawnSaveData> m_RadialSpawnsData = new Dictionary<string, RadialSpawnSaveData>();
 
             public Dictionary<string, PropData> m_Props = new Dictionary<string, PropData>();
+            public string m_SafehouseData = "";
             public List<V3Quat> m_SpawnPoints = new List<V3Quat>();
             public List<RadialLootSpawner> m_RadialLootSpawners = new List<RadialLootSpawner>();
             public Dictionary<string, FallingProp> m_FallingProps = new Dictionary<string, FallingProp>();
@@ -1118,6 +1119,7 @@ namespace SkyCoopServer
                 public Dictionary<string, int> ContainersStats { get; set; }
                 public List<FireSyncData.SaveData> Fires { get; set; }
                 public Dictionary<string, bool> BreakDowns { get; set; }
+                public string SafehouseData { get; set; }
                 public List<HarvestableData.SaveData> Harvestables { get; set; }
                 public List<WaterSourceData.SaveData> WaterSources { get; set; }
                 public List<RadialSpawnSaveData> RadialSpawnsData { get; set; }
@@ -1164,6 +1166,7 @@ namespace SkyCoopServer
                 {
                     data.BreakDowns.Add(breakdown.Key, breakdown.Value);
                 }
+                data.SafehouseData = m_SafehouseData;
                 data.Harvestables = new List<HarvestableData.SaveData>();
                 foreach (HarvestableData harvestable in m_Harvestables.Values.ToList())
                 {
@@ -1246,6 +1249,10 @@ namespace SkyCoopServer
                     {
                         m_BreakDowns.Add(saveData.Key, saveData.Value);
                     }
+                }
+                if (!string.IsNullOrEmpty(data.SafehouseData))
+                {
+                    m_SafehouseData = data.SafehouseData;
                 }
                 if (data.Harvestables != null)
                 {

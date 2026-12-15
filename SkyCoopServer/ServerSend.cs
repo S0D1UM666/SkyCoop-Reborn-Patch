@@ -703,6 +703,17 @@ namespace SkyCoopServer
             Client.Send(writer, DeliveryMethod.ReliableOrdered);
         }
 
+        public static void SendSafehouseSnapshot(NetPeer Client, string SceneName, string CompressedJSON, Server ServerInstance)
+        {
+            NetDataWriter writer = new NetDataWriter();
+
+            writer.Put((int)Packet.Type.ServerSafehouseSnapshot);
+            writer.Put(SceneName);
+            writer.PutLargeString(CompressedJSON ?? "");
+
+            Client.Send(writer, DeliveryMethod.ReliableOrdered);
+        }
+
         public static void SendTimerPrefix(NetPeer Client, string Prefix)
         {
             NetDataWriter writer = new NetDataWriter();

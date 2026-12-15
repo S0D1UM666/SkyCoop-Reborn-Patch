@@ -405,6 +405,15 @@ namespace SkyCoop
             SendToHost(writer);
         }
 
+        public static void SendSafehouseSnapshot(string SceneName, string CompressedJSON)
+        {
+            NetDataWriter writer = new NetDataWriter();
+            writer.Put((int)Packet.Type.ClientSafehouseSnapshot);
+            writer.Put(SceneName);
+            writer.PutLargeString(CompressedJSON);
+            SendToHost(writer);
+        }
+
         public static void SendCardGameAction(string GUID, int State, int GamePlayerID)
         {
             NetDataWriter writer = new NetDataWriter();

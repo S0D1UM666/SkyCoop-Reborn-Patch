@@ -605,6 +605,13 @@ namespace SkyCoop
             ContainersSync.HandleStateUpdated(GUID, State);
         }
 
+        public static void ServerSafehouseSnapshot(NetDataReader Reader)
+        {
+            string Scene = Reader.GetString();
+            string Compressed = Reader.GetLargeString();
+            SafehouseSync.HandleSnapshot(Scene, Compressed);
+        }
+
         public static void ClientHUDTimerPrefix(NetDataReader Reader)
         {
             string Prefix = Reader.GetString();

@@ -471,6 +471,7 @@ namespace SkyCoopServer
             ServerInstance.m_ScenesData.SendZone(SceneName, Client);
             ServerInstance.m_ScenesData.SendAllDeathContainers(SceneName, Client);
             ServerInstance.m_ScenesData.SendAllContainerStates(SceneName, Client);
+            ServerInstance.m_ScenesData.SendSafehouseSnapshot(SceneName, Client);
             ServerInstance.m_ScenesData.SendAllProps(SceneName, Client);
             ServerInstance.m_PlayersData.SendAllPlayersOnScene(Client, SceneName);
             ServerInstance.m_ScenesData.SendAllHarvested(SceneName, Client);
@@ -775,6 +776,36 @@ namespace SkyCoopServer
                 if (ServerInstance.GetPlayerDataByNetPeer(Peer).m_Scene == Scene)
                 {
                     ServerSend.SendContainerState(Peer, GUID, State, ServerInstance);
+                }
+            }
+        }
+
+        public static void ClientSafehouseSnapshot(NetPeer Client, NetDataReader Reader, Server ServerInstance)
+        {
+            string Scene = Reader.GetString();
+            string JSONCompressed = Reader.GetLargeString();
+            PlayerData Player = ServerInstance.m_PlayersData.GetPlayer(Client.Id);
+
+            if (Player == null || string.IsNullOrEmpty(Scene) || Scene != Player.m_Scene)
+            {
+                Logger.Log(ConsoleColor.Red, $"[Safehouse] ignored snapshot from client {Client.Id}: scene mismatch");
+                return;
+            }
+            if (JSONCompressed != null && JSONCompressed.Length > 8 * 1024 * 1024)
+            {
+                Logger.Log(ConsoleColor.Red, $"[Safehouse] rejected oversized snapshot from client {Client.Id}");
+                return;
+            }
+
+            ServerInstance.m_ScenesData.SetSafehouseData(Scene, JSONCompressed);
+
+            List<NetPeer> peers = new List<NetPeer>();
+            ServerInstance.m_Instance.GetConnectedPeers(peers);
+            foreach (NetPeer Peer in peers.ToArray())
+            {
+                if (Peer.Id != Client.Id && ServerInstance.GetPlayerDataByNetPeer(Peer).m_Scene == Scene)
+                {
+                    ServerSend.SendSafehouseSnapshot(Peer, Scene, JSONCompressed, ServerInstance);
                 }
             }
         }

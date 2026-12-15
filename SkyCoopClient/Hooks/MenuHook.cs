@@ -410,6 +410,11 @@ namespace SkyCoop
                 if (Panel)
                 {
                     Panel.OnClickLoad();
+                    Panel_ChooseSandbox Choose = InterfaceManager.GetPanel<Panel_ChooseSandbox>();
+                    if (Choose != null && Choose.gameObject.activeInHierarchy && s_CurrenetSavesOverride == SavesMenuOverride.GameModes)
+                    {
+                        SkyCoop.Logger.Log("[UI] GameModes list is empty: no data in Mods/SkyModData/GameModes or Mods/_rebornTemp/GameModes");
+                    }
                 }
             }
         }
@@ -956,6 +961,7 @@ namespace SkyCoop
                     }
 
                     __instance.m_SaveSpaceInfo.gameObject.SetActive(false);
+                    SkyCoop.Logger.Log($"[UI] Added {GameModes.Count} game modes to menu");
                     return false;
                 }
                 return true;

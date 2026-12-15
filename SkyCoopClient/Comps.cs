@@ -2447,7 +2447,16 @@ namespace SkyCoop
 
                         if (m_EverBeenSearchedByMe && !m_Container.m_SearchInProgress)
                         {
-                            if (m_Container.m_Inspected && m_Container.IsEmpty())
+                            // Wait until the container panel is closed: close handler reports the final state
+                            // and destroys the local gear, which would otherwise look like an empty container.
+                            if (InterfaceManager.TryGetPanel<Panel_Container>(out Panel_Container Panel) && Panel != null && Panel.m_Container == m_Container && Panel.gameObject.activeInHierarchy)
+                            {
+                                return;
+                            }
+
+                            bool PendingGear = m_Container.m_GearToInstantiate != null && m_Container.m_GearToInstantiate.Count > 0;
+
+                            if (m_Container.m_Inspected && !PendingGear && m_Container.IsEmpty())
                             {
                                 if(m_HookState == ContainerState.Untouched)
                                 {

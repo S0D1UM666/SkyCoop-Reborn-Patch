@@ -85,6 +85,11 @@ namespace SkyCoopServer
 
         public static void DeleteTempFolder()
         {
+            // SkyModData is the shipped data folder, not a temp copy: never delete it.
+            if (Path.GetFileName(s_DataDirectory) == "SkyModData")
+            {
+                return;
+            }
             if (Directory.Exists(s_DataDirectory))
             {
                 Directory.Delete(s_DataDirectory, true);
@@ -190,7 +195,16 @@ namespace SkyCoopServer
 
         public static void InitFolders(bool SkipDefaultSaveFolder = false)
         {
-            DeleteTempFolder();
+            // Recent installers ship game data in Mods/SkyModData; older ones use *.reborndata into _rebornTemp.
+            string ShippedData = $"{s_ExecutingLocation}/SkyModData";
+            if (Directory.Exists(ShippedData))
+            {
+                s_DataDirectory = ShippedData;
+            }
+            else
+            {
+                DeleteTempFolder();
+            }
             CreateTempFolder();
             ExtractAllArchives();
             CopyOverrideData();
